@@ -168,6 +168,7 @@ class LauncherActivity : Activity() {
         bindProfileControls()
         tokenStore = TokenStore(this)
         settings = SettingsStore(this, profile)
+        CloudSync.configure(profile)
         creds = tokenStore.read()
         refreshLoginUi()
         LauncherLog.log("Launcher ready. Logged in: ${creds != null}")
@@ -434,7 +435,7 @@ class LauncherActivity : Activity() {
 
     private fun refreshLoginUi() {
         val c = creds
-        val cloudSupported = profile.id == "silksong"
+        val cloudSupported = true
         if (c == null) {
             txtLoginStatus.text = getString(R.string.home_steam_signed_out)
             btnLogin.text = getString(R.string.action_log_in)
@@ -445,7 +446,7 @@ class LauncherActivity : Activity() {
                 if (cloudSupported) "" else "\n" + getString(R.string.home_cloud_unsupported)
             btnLogin.text = getString(R.string.action_log_in_as)
             btnPull.isEnabled = cloudSupported
-            btnPush.isEnabled = cloudSupported
+            btnPush.isEnabled = profile.id == "silksong"
         }
         if (::txtStatusLine.isInitialized) refreshStatusLine()
     }
@@ -536,7 +537,7 @@ class LauncherActivity : Activity() {
      */
     private fun maybeAutoPush() {
         val c = creds ?: return
-        if (!settings.autoPush) return
+        if (!settings.autoPush || profile.id != "silksong") return
         LauncherLog.log("Auto-push: starting (returned from game, settings enabled)")
         runCloudJob(spinPush, btnPush, R.string.action_push_saves_busy) { pushFlow(c) }
     }
@@ -659,6 +660,7 @@ class LauncherActivity : Activity() {
      * originating flow may have been a pull, which has no push picture.
      */
     private suspend fun pushLocalOverCloud(c: TokenStore.Credentials) {
+        if (profile.id != "silksong") return
         val analysis = CloudSync.analyzePush(this@LauncherActivity, c)
         if (analysis.all.isEmpty() && analysis.toDelete.isEmpty()) {
             LauncherLog.log("Keep local: nothing local to push")

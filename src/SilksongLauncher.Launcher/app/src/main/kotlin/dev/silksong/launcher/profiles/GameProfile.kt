@@ -20,4 +20,7 @@ data class GameProfile(
     val contentLayout: ContentLayout,
     val patchSet: String,
     val addressablesRoot: String? = null,
+    val cloudRoot: String? = null,
+    val cloudAccountFolder: Boolean = true,
+    val localSaveSubdir: String = "",
 )

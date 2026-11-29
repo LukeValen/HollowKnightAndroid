@@ -28,7 +28,7 @@
     <string name="home_cloud_off">Cloud: signed out</string>
     <string name="home_cloud_on">Cloud: auto-sync %1$s</string>
     <string name="home_cloud_manual">Cloud: manual sync</string>
-    <string name="home_cloud_hk">Cloud: Silksong only</string>
+    <string name="home_cloud_hk">Cloud: download only</string>
     <string name="home_last_result">Last: %1$s</string>
     <string name="card_not_ported">Not ported</string>
     <string name="card_porting">Porting</string>

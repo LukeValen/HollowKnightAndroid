@@ -56,6 +56,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.io.File
+import dev.silksong.launcher.profiles.GameProfile
+import dev.silksong.launcher.profiles.SilksongProfile
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -63,7 +65,9 @@ import java.util.concurrent.atomic.AtomicLong
 object CloudSync {
 
     // Hollow Knight: Silksong. Same as the .NET launcher.
-    const val APP_ID = 1030300
+    @Volatile private var profile: GameProfile = SilksongProfile
+    fun configure(p: GameProfile) { profile = p }
+    val APP_ID: Int get() = profile.steamAppId
 
     // Cloud transfers are latency-bound: every file is its own
     // begin/commit RPC pair plus a CDN round-trip, and Steam has no
@@ -96,8 +100,8 @@ object CloudSync {
      * SteamOnlineSubsystem.UserId is GetSteamID().GetAccountID(). See
      * [canonicalPrefix].
      */
-    private const val CLOUD_ROOT =
-        "%WinAppDataLocalLow%Team Cherry/Hollow Knight Silksong/"
+    private val CLOUD_ROOT: String
+        get() = profile.cloudRoot ?: error("no cloud path for ${profile.id}")
 
     /** Phases emitted by [pullItems] and [pushItems]. */
     sealed class Event {
@@ -560,7 +564,10 @@ object CloudSync {
         }
     }.flowOn(Dispatchers.IO)
 
-    private fun saveDirFor(context: Context): File = SaveDir.of(context)
+    private fun saveDirFor(context: Context): File {
+        val b = context.getExternalFilesDir(null) ?: context.filesDir
+        return if (profile.localSaveSubdir.isEmpty()) b else File(b, profile.localSaveSubdir)
+    }
 
     /**
      * Local save files we consider candidates for push: every plain
@@ -619,7 +626,7 @@ object CloudSync {
         val accountId = session.steamClient.steamID?.accountID ?: 0L
         if (accountId == 0L)
             throw RuntimeException("Steam did not report an account id for this sign-in")
-        return "$CLOUD_ROOT$accountId/"
+        return if (profile.cloudAccountFolder) "$CLOUD_ROOT$accountId/" else CLOUD_ROOT
     }
 
     /**
