@@ -901,6 +901,7 @@ class LauncherActivity : Activity() {
             lifecycleAuthority.markLaunchPending()
             launchPending = true
             returningFromGame = true
+            startPlaytimeService()
             startActivity(intent)
         } catch (t: Throwable) {
             if (launchPending) {
@@ -910,6 +911,19 @@ class LauncherActivity : Activity() {
             }
             LauncherLog.log("Failed to launch game: ${t.message}")
             recordResult("the game could not be started")
+        }
+    }
+
+    private fun startPlaytimeService() {
+        try {
+            if (profile.id != "hollow-knight") return
+            if (TokenStore(this).read() == null) return
+            val i = Intent(this, PlaytimeService::class.java)
+                .putExtra(PlaytimeService.EXTRA_APP_ID, profile.steamAppId)
+                .putExtra(PlaytimeService.EXTRA_PROCESS, runtime.gameProcessName(runtimeRequest))
+            startForegroundService(i)
+        } catch (t: Throwable) {
+            LauncherLog.log("Playtime service not started", t)
         }
     }
 

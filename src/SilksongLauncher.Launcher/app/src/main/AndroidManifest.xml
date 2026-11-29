@@ -51,6 +51,9 @@
       errors with "Attribute ... is also present at ... value=(<empty>).
       Suggestion: add 'tools:replace=...'".
     -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+
     <application
         android:name="dev.silksong.launcher.SilksongApp"
         android:appCategory="game"
@@ -124,6 +127,15 @@
             android:name="dev.silksong.launcher.MonoServiceAlt"
             android:exported="false"
             android:process=":builder2" />
+    <service
+            android:name="dev.silksong.launcher.PlaytimeService"
+            android:exported="false"
+            android:process=":launcher"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Steam playtime reporting" />
+        </service>
     </application>
 
 </manifest>
