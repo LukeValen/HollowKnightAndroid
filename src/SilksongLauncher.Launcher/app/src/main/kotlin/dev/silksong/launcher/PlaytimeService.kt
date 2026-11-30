@@ -5,20 +5,29 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.os.IBinder
 import android.os.Process
 import dev.silksong.launcher.runtime.GameProcessInspector
 import dev.silksong.launcher.runtime.GameProcessState
 import `in`.dragonbra.javasteam.enums.EOSType
+import `in`.dragonbra.javasteam.enums.EResult
 import `in`.dragonbra.javasteam.steam.handlers.steamapps.GamePlayedInfo
 import `in`.dragonbra.javasteam.steam.handlers.steamapps.SteamApps
-import `in`.dragonbra.javasteam.steam.handlers.steamuser.SteamUser
 import `in`.dragonbra.javasteam.steam.handlers.steamuser.callback.PlayingSessionStateCallback
+import `in`.dragonbra.javasteam.steam.handlers.steamuserstats.Stats
+import `in`.dragonbra.javasteam.steam.handlers.steamuserstats.SteamUserStats
+import java.io.File
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
-// Keeps a Steam session alive while the game process runs and announces the
-// app as "playing", so Steam counts the play time. Nothing else.
+private const val ACH_TIMEOUT_SECONDS = 25L
+private const val ACH_RETRY_MS = 60000L
+
+// Keeps a Steam session alive while the game runs: announces the app as
+// "playing" (play time) and forwards achievements the game recorded in
+// achievements-pending.txt.
 class PlaytimeService : Service() {
 
     companion object {
@@ -95,8 +104,9 @@ class PlaytimeService : Service() {
             }
             apps = a
             val accountId = s.steamClient.steamID?.accountID?.toInt() ?: 0
+            val ach = AchievementSync(this, s, appId)
+            ach.sync()
 
-            // Wait for the game process to exist (Unity can take a while to start).
             val deadline = System.currentTimeMillis() + START_WAIT_MS
             var pid = 0
             while (pid == 0 && System.currentTimeMillis() < deadline) {
@@ -107,27 +117,28 @@ class PlaytimeService : Service() {
                 LauncherLog.log("Playtime: game process never started")
                 return
             }
-            Thread.sleep(2000) // give a PlayingSessionState callback time to arrive
+            Thread.sleep(2000)
             if (blocked.get()) {
                 LauncherLog.log("Playtime: another Steam session owns the playing state; not announcing")
-                return
+            } else {
+                a.notifyGamesPlayed(
+                    listOf(GamePlayedInfo(gameId = appId.toLong(), processId = pid, ownerId = accountId, gameBuildId = 0)),
+                    EOSType.AndroidUnknown,
+                )
+                announced = true
+                LauncherLog.log("Playtime: announced AppID $appId playing (pid $pid)")
+                updateNotification("Playing - Steam playtime active")
             }
-
-            a.notifyGamesPlayed(
-                listOf(GamePlayedInfo(gameId = appId.toLong(), processId = pid, ownerId = accountId, gameBuildId = 0)),
-                EOSType.AndroidUnknown,
-            )
-            announced = true
-            LauncherLog.log("Playtime: announced AppID $appId playing (pid $pid)")
-            updateNotification("Playing - Steam playtime active")
 
             var misses = 0
             while (misses < 2) {
                 Thread.sleep(POLL_MS)
                 val state = GameProcessInspector.inspect(this, processName)
                 misses = if (state == GameProcessState.INACTIVE) misses + 1 else 0
+                ach.sync()
             }
             LauncherLog.log("Playtime: game process ended")
+            ach.sync()
         } catch (t: Throwable) {
             LauncherLog.log("Playtime service failed", t)
         } finally {
@@ -139,6 +150,125 @@ class PlaytimeService : Service() {
             runCatching { session?.close() }
             running.set(false)
             stopSelf()
+        }
+    }
+}
+
+// Forwards achievement keys the game wrote to achievements-pending.txt.
+private class AchievementSync(
+    private val context: Context,
+    private val session: SteamSession,
+    private val appId: Int,
+) {
+    private data class Loc(val statId: Int, val bit: Int)
+
+    private val unmatched = HashSet<String>()
+    private var loggedSchema = false
+    private var nextAttemptAt = 0L
+
+    private fun file(): File? =
+        context.getExternalFilesDir(null)?.let { File(it, "achievements-pending.txt") }
+
+    private fun readPending(): List<String> {
+        val f = file() ?: return emptyList()
+        if (!f.isFile) return emptyList()
+        return try {
+            f.readLines().map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        } catch (t: Throwable) {
+            LauncherLog.log("Achievements: could not read pending file", t)
+            emptyList()
+        }
+    }
+
+    private fun removeFromFile(done: Collection<String>) {
+        val f = file() ?: return
+        try {
+            val keep = f.readLines().map { it.trim() }.filter { it.isNotEmpty() && it !in done }
+            f.writeText(if (keep.isEmpty()) "" else keep.joinToString("\n") + "\n")
+        } catch (t: Throwable) {
+            LauncherLog.log("Achievements: could not update pending file", t)
+        }
+    }
+
+    fun sync() {
+        if (System.currentTimeMillis() < nextAttemptAt) return
+        val toSend = readPending().filter { it !in unmatched }
+        if (toSend.isEmpty()) return
+        val handler = session.steamClient.getHandler(SteamUserStats::class.java)
+        val steamId = session.steamClient.steamID
+        if (handler == null || steamId == null) {
+            LauncherLog.log("Achievements: Steam stats handler unavailable")
+            nextAttemptAt = System.currentTimeMillis() + ACH_RETRY_MS
+            return
+        }
+        try {
+            val cb = handler.getUserStats(appId, steamId).toFuture().get(ACH_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            if (cb.result != EResult.OK) {
+                LauncherLog.log("Achievements: getUserStats failed: ${cb.result}")
+                nextAttemptAt = System.currentTimeMillis() + ACH_RETRY_MS
+                return
+            }
+            val byName = HashMap<String, Loc>()
+            val unlocked = HashSet<String>()
+            val apiNames = ArrayList<String>()
+            for (a in cb.getExpandedAchievements()) {
+                val n = a.name?.takeIf { it.isNotBlank() } ?: continue
+                apiNames.add(n)
+                val enc = a.achievementId
+                val stat = enc / 100
+                val bit = enc % 100
+                if (stat <= 0 || bit !in 0..31) continue
+                val low = n.lowercase()
+                byName[low] = Loc(stat, bit)
+                if (a.isUnlocked) unlocked.add(low)
+            }
+            if (!loggedSchema) {
+                loggedSchema = true
+                LauncherLog.log("Achievements: Steam schema has ${apiNames.size} name(s): ${apiNames.joinToString(",")}")
+            }
+            val done = ArrayList<String>()
+            val send = ArrayList<String>()
+            for (k in toSend) {
+                val low = k.lowercase()
+                if (low in unlocked) {
+                    done.add(k)
+                    LauncherLog.log("Achievements: $k already unlocked on Steam")
+                } else if (byName.containsKey(low)) {
+                    send.add(k)
+                } else {
+                    unmatched.add(k)
+                    LauncherLog.log("Achievements: '$k' not found in the Steam schema; keeping it pending")
+                }
+            }
+            if (send.isNotEmpty()) {
+                val masks = HashMap<Int, Int>()
+                for (block in cb.achievementBlocks) {
+                    var mask = 0
+                    for (i in block.unlockTime.indices.take(32)) if (block.unlockTime[i] != 0) mask = mask or (1 shl i)
+                    masks[block.achievementId] = mask
+                }
+                val changed = HashSet<Int>()
+                for (k in send) {
+                    val loc = byName.getValue(k.lowercase())
+                    masks[loc.statId] = (masks[loc.statId] ?: 0) or (1 shl loc.bit)
+                    changed.add(loc.statId)
+                }
+                val payload = changed.sorted().map { Stats(statId = it, statValue = masks.getValue(it)) }
+                LauncherLog.log("Achievements: submitting ${send.joinToString()} in ${payload.size} stat block(s)")
+                val r = handler.storeUserStats(appId, payload, steamId, steamId, cb.crcStats)
+                    .toFuture().get(ACH_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                LauncherLog.log("Achievements: Steam response=${r.result}, outOfDate=${r.statsOutOfDate}, failedValidation=${r.statsFailedValidation.size}")
+                if (r.result == EResult.OK && !r.statsOutOfDate && r.statsFailedValidation.isEmpty()) {
+                    done.addAll(send)
+                    LauncherLog.log("Achievements: SUCCESS - Steam accepted ${send.joinToString()}")
+                } else {
+                    nextAttemptAt = System.currentTimeMillis() + ACH_RETRY_MS
+                }
+            }
+            if (done.isNotEmpty()) removeFromFile(done)
+        } catch (t: Throwable) {
+            LauncherLog.log("Achievements: sync failed", t)
+            nextAttemptAt = System.currentTimeMillis() + ACH_RETRY_MS
         }
     }
 }
