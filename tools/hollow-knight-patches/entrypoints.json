@@ -17,6 +17,12 @@
       "className": "ControllerRecovery",
       "methodName": "Bootstrap",
       "loadTypes": 0
+    },
+    {
+      "nameSpace": "HollowKnightPatches",
+      "className": "HkAchievementBridge",
+      "methodName": "Bootstrap",
+      "loadTypes": 0
     }
   ]
 }
