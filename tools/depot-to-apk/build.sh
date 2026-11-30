@@ -252,6 +252,8 @@ step_5_apk_shell() {
             android:exported="false" android:process=":builder" />
         <service android:name="dev.silksong.launcher.MonoServiceAlt"
             android:exported="false" android:process=":builder2" />
+        <service android:name="dev.silksong.launcher.PlaytimeService"
+            android:exported="false" android:process=":launcher" />
 XML
 )
         # The heredoc above is quoted, so that the XML is taken literally and
@@ -274,6 +276,7 @@ XML
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="$TARGET_SDK" />
     <uses-feature android:glEsVersion="0x00030002" android:required="true" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <!--
       Haptics. The game mixes vibration every frame and hands it to InControl,
       whose UnityInputDevice.Vibrate is an empty method on Android, so
