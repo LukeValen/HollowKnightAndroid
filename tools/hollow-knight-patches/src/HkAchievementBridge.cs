@@ -26,7 +26,7 @@ namespace HollowKnightPatches
             go.AddComponent<HkAchievementBridge>();
         }
 
-        void Awake() { SceneManager.sceneLoaded += OnSceneLoaded; }
+        void Awake() { UnityEngine.SceneManagement.SceneManager.sceneLoaded += OnSceneLoaded; }
         void Start() { Attach(); }
         void OnSceneLoaded(Scene scene, LoadSceneMode mode) { Attach(); }
 
@@ -74,7 +74,7 @@ namespace HollowKnightPatches
 
         void OnDestroy()
         {
-            SceneManager.sceneLoaded -= OnSceneLoaded;
+            UnityEngine.SceneManagement.SceneManager.sceneLoaded -= OnSceneLoaded;
             Detach();
             bootstrapped = false;
         }
