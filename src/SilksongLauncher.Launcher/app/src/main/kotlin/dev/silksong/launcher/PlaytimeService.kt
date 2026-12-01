@@ -12,6 +12,8 @@ import android.os.Process
 import dev.silksong.launcher.runtime.GameProcessInspector
 import dev.silksong.launcher.runtime.GameProcessState
 import `in`.dragonbra.javasteam.enums.EOSType
+import `in`.dragonbra.javasteam.enums.EPersonaState
+import `in`.dragonbra.javasteam.steam.handlers.steamfriends.SteamFriends
 import `in`.dragonbra.javasteam.enums.EResult
 import `in`.dragonbra.javasteam.steam.handlers.steamapps.GamePlayedInfo
 import `in`.dragonbra.javasteam.steam.handlers.steamapps.SteamApps
@@ -121,6 +123,12 @@ class PlaytimeService : Service() {
             if (blocked.get()) {
                 LauncherLog.log("Playtime: another Steam session owns the playing state; not announcing")
             } else {
+                try {
+                    s.steamClient.getHandler(SteamFriends::class.java)?.setPersonaState(EPersonaState.Online)
+                    LauncherLog.log("Playtime: Steam profile set to Online")
+                } catch (e: Throwable) {
+                    LauncherLog.log("Playtime: could not set Online", e)
+                }
                 a.notifyGamesPlayed(
                     listOf(GamePlayedInfo(gameId = appId.toLong(), processId = pid, ownerId = accountId, gameBuildId = 0)),
                     EOSType.AndroidUnknown,
